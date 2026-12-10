@@ -9,6 +9,10 @@ _Última atualização: 2026-10-24 (v0.3.10.0)._
 
 ## Em curso / próximo
 
+- [ ] **APK novo (TWA) + assetlinks na raiz do domínio**: workflow `apk.yml` (v. docs/APK.md);
+      falta o primeiro run (secret `TWA_KEYSTORE_PASSWORD`) e publicar `twa/assetlinks.json` em
+      `f100pilot.github.io/.well-known/` + no `assemble.sh` do CrewRoster.
+
 - [ ] **Confirmar o formato das odds Over/Under 2.5** do Flashscore: correr
       Definições → "Testar ligação" e ver a linha "Formato OVER_UNDER"; se o parser
       estrito não ler a linha 2.5, ajustá-lo a esse formato (v0.3.9.0).

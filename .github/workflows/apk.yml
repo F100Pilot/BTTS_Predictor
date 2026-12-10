@@ -1,0 +1,110 @@
+name: Build the Android app (APK)
+
+# The Android app is a Trusted Web Activity (TWA): it opens https://f100pilot.github.io/<repo>/ full screen in Chrome and
+# holds no app code, so every Pages deploy updates it — the APK only needs rebuilding for a new icon or name. Ported from
+# the CrewRoster repository's roster-lite-apk.yml (see docs/APK.md). Package: io.github.f100pilot.bttspro.
+# Run by hand (Actions → this workflow → Run workflow); the APK is the run's artifact.
+#
+# One-time setup: the secret TWA_KEYSTORE_PASSWORD (a long random password the owner chooses — this repository is public,
+# so the key is only ever committed ENCRYPTED with it). The first run creates the signing key, stores it as
+# twa/keystore.p12.enc and writes twa/assetlinks.json (the key's fingerprint). That file must be published at the ROOT
+# of the domain — https://f100pilot.github.io/.well-known/assetlinks.json, the F100Pilot/f100pilot.github.io repository —
+# for the app to open without an address bar. Later runs reuse the key, so every APK updates the one installed.
+# Losing the password = a new key = uninstall and reinstall (the data stays: it belongs to the site, not the APK).
+
+on:
+  workflow_dispatch:
+  # Also when the APK's own definition changes (that run creates the key on the branch it runs on).
+  push:
+    paths: ['twa/build-project.mjs', '.github/workflows/apk.yml']
+
+permissions:
+  contents: write # the first run commits the encrypted key and assetlinks.json
+
+concurrency:
+  group: apk
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      BASE: /${{ github.event.repository.name }}/
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Before any third-party package runs: the key, and (first run only) its commit with a one-off token URL.
+      - name: Signing key (created once, kept encrypted in the repo)
+        env:
+          PW: ${{ secrets.TWA_KEYSTORE_PASSWORD }}
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd twa
+          if [ -z "$PW" ]; then echo "::error::Falta o secret TWA_KEYSTORE_PASSWORD (GitHub → Settings → Secrets and variables → Actions)"; exit 1; fi
+          if [ -f keystore.p12.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in keystore.p12.enc -out ks.p12 -pass env:PW \
+              || { echo "::error::A palavra-passe não abre a chave guardada"; exit 1; }
+          else
+            keytool -genkeypair -keystore ks.p12 -storetype PKCS12 -storepass "$PW" -keypass "$PW" -alias btts \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=BTTS Analytics Pro"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in ks.p12 -out keystore.p12.enc -pass env:PW
+          fi
+          FP=$(keytool -list -v -keystore ks.p12 -storepass "$PW" -alias btts | awk '/SHA256:/{print $2; exit}')
+          cat > assetlinks.json <<EOF
+          [{
+            "relation": ["delegate_permission/common.handle_all_urls"],
+            "target": {"namespace": "android_app", "package_name": "io.github.f100pilot.bttspro", "sha256_cert_fingerprints": ["$FP"]}
+          }]
+          EOF
+          echo "Impressão digital: $FP"
+          if [ -n "$(git status --porcelain -- keystore.p12.enc assetlinks.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add keystore.p12.enc assetlinks.json
+            git commit -m "APK: chave de assinatura (cifrada) e assetlinks.json"
+            git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${GITHUB_REF_NAME}"
+          fi
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      # The web manifest and icons the APK embeds come from the same build Pages publishes.
+      - name: Build the web app
+        run: |
+          npm ci
+          npm run build
+        env:
+          VITE_BASE: ${{ env.BASE }}
+      - name: Android project (Bubblewrap)
+        run: |
+          set -euo pipefail
+          V=$(grep -oE "APP_VERSION = '[0-9.]+'" src/version.ts | grep -oE "[0-9.]+")
+          IFS=. read -r a b c d <<<"$V"
+          export APP_VERSION="$V" VERSION_CODE=$(( b * 1000000 + c * 1000 + ${d:-0} ))
+          echo "Versão $APP_VERSION (código $VERSION_CODE)"
+          npm i --no-save --ignore-scripts @bubblewrap/core@1.27.0
+          node twa/build-project.mjs twa-btts "$PWD/twa/ks.p12"
+      - name: Build and sign
+        env:
+          PW: ${{ secrets.TWA_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KS="$PWD/twa/ks.p12"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir -p out
+          (cd twa-btts && chmod +x gradlew && ./gradlew assembleRelease --no-daemon)
+          "$BT/zipalign" -p -f 4 twa-btts/app/build/outputs/apk/release/app-release-unsigned.apk twa-btts/aligned.apk
+          "$BT/apksigner" sign --ks "$KS" --ks-pass env:PW --ks-key-alias btts --out out/BTTS-Analytics-Pro.apk twa-btts/aligned.apk
+          "$BT/apksigner" verify --print-certs out/BTTS-Analytics-Pro.apk | head -3
+          rm -f "$KS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: BTTS-Analytics-Pro-APK
+          path: out/BTTS-Analytics-Pro.apk
+          retention-days: 30

@@ -1,3 +1,31 @@
+# APK Android (TWA) — gerado pelo GitHub Actions (recomendado)
+
+O APK é uma **Trusted Web Activity**: abre `https://f100pilot.github.io/BTTS_Predictor/` em ecrã
+inteiro no Chrome e não tem código próprio — cada deploy do Pages atualiza a app; só é preciso
+gerar um APK novo para mudar o ícone ou o nome. É construído pelo workflow
+[`apk.yml`](../.github/workflows/apk.yml) (portado do CrewRoster), com o projeto Android gerado por
+[`twa/build-project.mjs`](../twa/build-project.mjs) (Bubblewrap).
+
+- **Package ID:** `io.github.f100pilot.bttspro`.
+- **Configuração única:** criar o secret **`TWA_KEYSTORE_PASSWORD`** (GitHub → Settings → Secrets and
+  variables → Actions). Usa uma palavra-passe **longa e aleatória** (gestor de palavras-passe): este
+  repositório é público e a chave só é guardada **cifrada** com ela em `twa/keystore.p12.enc`.
+- **Primeiro run:** cria a chave de assinatura, guarda-a cifrada e escreve `twa/assetlinks.json`
+  (com a impressão digital da chave). Os runs seguintes reutilizam a chave, por isso cada APK novo
+  atualiza o que está instalado. **Perder a palavra-passe = chave nova = desinstalar e reinstalar**
+  (os dados mantêm-se — pertencem ao site, não ao APK).
+- **Gerar um APK:** Actions → "Build the Android app (APK)" → Run workflow → no fim do run, descarregar
+  o artefacto `BTTS-Analytics-Pro-APK`.
+- **Sem barra de endereço:** o `twa/assetlinks.json` tem de estar na **raiz do domínio**,
+  `https://f100pilot.github.io/.well-known/assetlinks.json` — o repositório
+  `F100Pilot/f100pilot.github.io`. Esse site é gerado pelo `assemble.sh` do CrewRoster
+  (`roster-lite/legacy-site/`), por isso o ficheiro tem de ser incluído lá, senão desaparece na
+  próxima regeneração (foi o que aconteceu em nov. 2026).
+- **Renomear o repositório muda o endereço da app** (`/<nome>/`) e o APK deixa de abrir — o
+  GitHub Pages não redireciona, e o `404.html` da raiz manda para o CrewRoster.
+
+---
+
 # Guia de Conversão para APK (Android) / IPA (iOS) — Capacitor
 
 A app já inclui [`capacitor.config.ts`](../capacitor.config.ts). Estes passos empacotam a PWA como aplicação nativa.
